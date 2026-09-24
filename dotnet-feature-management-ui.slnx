@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/dotnet-feature-management-ui/dotnet-feature-management-ui.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/dotnet-feature-management-ui.Tests/dotnet-feature-management-ui.Tests.csproj" />
+  </Folder>
+</Solution>
