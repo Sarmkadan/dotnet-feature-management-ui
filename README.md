@@ -129,6 +129,101 @@ builder.Services.AddSingleton<IFeatureFlagStore>(new CachingFeatureFlagStore(inn
 The cache is process-local. Changes made directly to the inner store, bypassing the decorator, become visible only
 after the TTL elapses or when `Invalidate()` is called.
 
+## Reacting to flag changes
+
+Every successful `IFeatureFlagManager.SetAsync` or `ToggleAsync` publishes a `FeatureFlagChanged` record after the store
+commit. In-process subscribers receive the same event through `IFeatureFlagChangeNotifier`. The SignalR transport for
+connected browsers is not implemented yet (see [Status](#status)). The record carries `Name`, `Enabled` (the new state),
+`ModifiedBy` (may be `null`) and `TimestampUtc`.
+
+Resolve `IFeatureFlagChangeNotifier` in a hosted service and subscribe through the `Changed` event. Keep the handler in a
+field so `StopAsync` can remove the same delegate instance; an inline lambda cannot be unsubscribed.
+
+```csharp
+using FeatureManagement.Ui;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+public sealed class FlagChangeLogger : IHostedService
+{
+    private readonly IFeatureFlagChangeNotifier _notifier;
+    private readonly Func<FeatureFlagChanged, Task> _onChanged;
+
+    public FlagChangeLogger(IFeatureFlagChangeNotifier notifier, ILogger<FlagChangeLogger> logger)
+    {
+        _notifier = notifier;
+        _onChanged = change =>
+        {
+            logger.LogInformation(
+                "Flag {Name} set to {Enabled} by {ModifiedBy} at {TimestampUtc}",
+                change.Name, change.Enabled, change.ModifiedBy ?? "unknown", change.TimestampUtc);
+
+            return Task.CompletedTask;
+        };
+    }
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        _notifier.Changed += _onChanged;
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        _notifier.Changed -= _onChanged;
+        return Task.CompletedTask;
+    }
+}
+```
+
+Register it with `builder.Services.AddHostedService<FlagChangeLogger>();`.
+
+`FeatureFlagChangeNotifierExtensions` offers a shorter form that returns an `IDisposable`. Disposing it unsubscribes:
+
+```csharp
+using var subscription = notifier.Subscribe(change => logger.LogInformation("Flag {Name} is now {Enabled}", change.Name, change.Enabled));
+
+// Only changes to one flag. The handler must return a Task.
+using var checkoutSubscription = notifier.Subscribe("Checkout.V2", change =>
+{
+    logger.LogWarning("Checkout.V2 changed by {ModifiedBy}", change.ModifiedBy ?? "unknown");
+    return Task.CompletedTask;
+});
+```
+
+### Audit trail
+
+`InMemoryFeatureFlagAuditLog` records every change published by a notifier. Attach it once; disposing the returned
+`IDisposable` detaches it. History is bounded by the capacity you pass in, and it is lost when the process exits.
+
+```csharp
+var auditLog = new InMemoryFeatureFlagAuditLog();
+using IDisposable attachment = auditLog.Attach(notifier);
+
+// Later, for example from an admin endpoint. Newest first.
+IReadOnlyList<FeatureFlagChanged> history = await auditLog.GetHistoryAsync("Checkout.V2");
+```
+
+### Testing
+
+Build the real `FeatureFlagManager` on in-memory collaborators. Tests then go through the same store-then-publish path
+as production code:
+
+```csharp
+var store = new InMemoryFeatureFlagStore([new FeatureFlagDescriptor("Checkout.V2", Enabled: false)]);
+var notifier = new InProcessFeatureFlagChangeNotifier();
+var manager = new FeatureFlagManager(store, notifier, new FeatureManagementUiOptions());
+
+var received = new List<FeatureFlagChanged>();
+using var subscription = notifier.Subscribe(change => received.Add(change));
+
+await manager.ToggleAsync("Checkout.V2", modifiedBy: "test-user");
+
+Assert.Single(received);
+```
+
+When a test does not care about events, pass `NullFeatureFlagChangeNotifier.Instance` instead of the in-process notifier.
+
 ## Installation
 
 ```bash
@@ -139,7 +234,20 @@ Requires .NET 9.0 or later.
 
 ## Status
 
-Early scaffold. Public API surface is defined; implementation is in progress.
+The core library is implemented:
+
+- Contracts: `IFeatureFlagStore`, `IFeatureFlagManager`, `IFeatureFlagChangeNotifier`, `IFeatureFlagAuditLog`
+- `FeatureFlagManager`: list, set and toggle, with name validation and read-only and hidden-flag guards
+- Stores: `InMemoryFeatureFlagStore`, `JsonFileFeatureFlagStore`, `CachingFeatureFlagStore`
+- Notifiers: `InProcessFeatureFlagChangeNotifier`, `CompositeFeatureFlagChangeNotifier`, `NullFeatureFlagChangeNotifier`
+- `FeatureFlagChangeNotifierExtensions` (`Subscribe` overloads) and `InMemoryFeatureFlagAuditLog`
+- `FeatureFlagStatistics` and `GetStatisticsAsync`
+- `FeatureManagementUiOptions` and `FeatureFlagDescriptor`
+
+Not implemented yet:
+
+- SignalR transport, so connected browsers do not receive live updates
+- The ASP.NET Core UI: the `AddFeatureManagementUi` and `MapFeatureManagementUi` calls in Quick start do not exist yet
 
 ## License
 
