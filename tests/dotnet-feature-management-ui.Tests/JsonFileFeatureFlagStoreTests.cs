@@ -1,0 +1,139 @@
+using FeatureManagement.Ui;
+
+namespace FeatureManagement.Ui.Tests;
+
+public class JsonFileFeatureFlagStoreTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "fmui-tests", Guid.NewGuid().ToString("N"));
+
+    private string FilePath => Path.Combine(_directory, "flags.json");
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_directory))
+            {
+                Directory.Delete(_directory, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup of the temp directory; a leftover file must not fail the test run.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Best-effort cleanup of the temp directory; a leftover file must not fail the test run.
+        }
+    }
+
+    [Fact]
+    public async Task GetAllAsync_MissingFile_ReturnsEmpty()
+    {
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        IReadOnlyList<FeatureFlagDescriptor> result = await store.GetAllAsync();
+
+        Assert.Empty(result);
+        Assert.False(File.Exists(FilePath));
+    }
+
+    [Fact]
+    public async Task SetAsync_CreatesFileAndDirectory()
+    {
+        string nestedPath = Path.Combine(_directory, "nested", "flags.json");
+        Assert.False(Directory.Exists(Path.GetDirectoryName(nestedPath)));
+        var store = new JsonFileFeatureFlagStore(nestedPath);
+
+        await store.SetAsync("Alpha", true);
+
+        Assert.True(File.Exists(nestedPath));
+    }
+
+    [Fact]
+    public async Task SetAsync_ThenGetAsync_RoundTripsState()
+    {
+        var writer = new JsonFileFeatureFlagStore(FilePath);
+        await writer.SetAsync("Alpha", true, "alice");
+
+        var reader = new JsonFileFeatureFlagStore(FilePath);
+        FeatureFlagDescriptor? result = await reader.GetAsync("Alpha");
+
+        Assert.NotNull(result);
+        Assert.True(result.Enabled);
+        Assert.Equal("alice", result.ModifiedBy);
+        Assert.NotNull(result.LastModifiedUtc);
+    }
+
+    [Fact]
+    public async Task SetAsync_ExistingFlag_PreservesDescription()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            FilePath,
+            """[{"name":"Beta","enabled":false,"description":"Beta program"}]""");
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        await store.SetAsync("Beta", true);
+
+        FeatureFlagDescriptor? result = await store.GetAsync("Beta");
+        Assert.NotNull(result);
+        Assert.True(result.Enabled);
+        Assert.Equal("Beta program", result.Description);
+    }
+
+    [Fact]
+    public async Task GetAsync_IsCaseInsensitive()
+    {
+        var store = new JsonFileFeatureFlagStore(FilePath);
+        await store.SetAsync("Beta", true);
+
+        FeatureFlagDescriptor? result = await store.GetAsync("beta");
+
+        Assert.NotNull(result);
+        Assert.Equal("Beta", result.Name);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_IsSortedByName()
+    {
+        var store = new JsonFileFeatureFlagStore(FilePath);
+        await store.SetAsync("Gamma", true);
+        await store.SetAsync("alpha", false);
+        await store.SetAsync("Beta", true);
+
+        IReadOnlyList<FeatureFlagDescriptor> result = await store.GetAllAsync();
+
+        Assert.Equal(["alpha", "Beta", "Gamma"], result.Select(flag => flag.Name));
+    }
+
+    [Fact]
+    public async Task FileContent_IsCamelCaseJsonArray()
+    {
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        await store.SetAsync("Alpha", true);
+
+        string content = await File.ReadAllTextAsync(FilePath);
+        string trimmed = content.TrimStart();
+        Assert.StartsWith("[", trimmed);
+        Assert.Contains("\"name\"", content);
+        Assert.Contains("\"enabled\"", content);
+    }
+
+    [Fact]
+    public void Constructor_EmptyPath_ThrowsArgumentException()
+    {
+        Assert.Throws<ArgumentException>(() => new JsonFileFeatureFlagStore(string.Empty));
+    }
+
+    [Fact]
+    public async Task LeavesNoTempFileBehind()
+    {
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        await store.SetAsync("Alpha", true);
+
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp", SearchOption.AllDirectories));
+    }
+}
