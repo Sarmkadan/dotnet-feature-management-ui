@@ -24,9 +24,14 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<FeatureFlagDescriptor>> ListAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<FeatureFlagDescriptor>> ListAsync(CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        IReadOnlyList<FeatureFlagDescriptor> all = await _store.GetAllAsync(cancellationToken);
+
+        return all
+            .Where(descriptor => !_options.HiddenFeatures.Contains(descriptor.Name))
+            .OrderBy(descriptor => descriptor.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     /// <inheritdoc />
