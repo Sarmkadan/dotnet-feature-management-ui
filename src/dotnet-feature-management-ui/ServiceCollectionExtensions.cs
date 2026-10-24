@@ -27,6 +27,9 @@ public static class ServiceCollectionExtensions
             optionsBuilder.Configure(configure);
         }
 
+        services.AddSingleton<IValidateOptions<FeatureManagementUiOptions>, FeatureManagementUiOptionsValidator>();
+        optionsBuilder.ValidateOnStart();
+
         services.TryAddSingleton(static provider => provider.GetRequiredService<IOptions<FeatureManagementUiOptions>>().Value);
         services.TryAddSingleton<IFeatureFlagChangeNotifier, InProcessFeatureFlagChangeNotifier>();
         services.TryAddSingleton<IFeatureFlagStore, InMemoryFeatureFlagStore>();
