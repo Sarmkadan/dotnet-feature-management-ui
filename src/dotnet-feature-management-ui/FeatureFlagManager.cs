@@ -71,8 +71,21 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     }
 
     /// <inheritdoc />
-    public Task<FeatureFlagDescriptor> ToggleAsync(string name, string? modifiedBy = null, CancellationToken cancellationToken = default)
+    /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace.</exception>
+    /// <exception cref="KeyNotFoundException">No flag with the given name exists in the store.</exception>
+    public async Task<FeatureFlagDescriptor> ToggleAsync(string name, string? modifiedBy = null, CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("Feature name must not be null or whitespace.", nameof(name));
+        }
+
+        FeatureFlagDescriptor? current = await _store.GetAsync(name, cancellationToken);
+        if (current is null)
+        {
+            throw new KeyNotFoundException($"Feature flag '{name}' was not found.");
+        }
+
+        return await SetAsync(name, !current.Enabled, modifiedBy, cancellationToken);
     }
 }
