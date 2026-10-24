@@ -6,6 +6,8 @@ namespace FeatureManagement.Ui;
 /// </summary>
 public sealed class FeatureFlagManager : IFeatureFlagManager
 {
+    private const int MaxModifiedByLength = 256;
+
     private readonly IFeatureFlagStore _store;
     private readonly IFeatureFlagChangeNotifier _notifier;
     private readonly FeatureManagementUiOptions _options;
@@ -36,17 +38,46 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace, or violates <see cref="FeatureFlagNameValidator"/> rules.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace, or violates <see cref="FeatureFlagNameValidator"/> rules.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="modifiedBy"/> is longer than 256 characters.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> has been cancelled.</exception>
     /// <exception cref="FeatureToggleNotAllowedException">Toggling is disabled (read-only UI) or the flag is hidden.</exception>
     /// <exception cref="FeatureFlagNotFoundException">No flag with the given name exists in the store.</exception>
-    public async Task<FeatureFlagDescriptor> SetAsync(string name, bool enabled, string? modifiedBy = null, CancellationToken cancellationToken = default)
+    public Task<FeatureFlagDescriptor> SetAsync(string name, bool enabled, string? modifiedBy = null, CancellationToken cancellationToken = default)
+    {
+        ValidateArguments(name, modifiedBy);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return SetCoreAsync(name, enabled, modifiedBy, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace, or violates <see cref="FeatureFlagNameValidator"/> rules.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="modifiedBy"/> is longer than 256 characters.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> has been cancelled.</exception>
+    /// <exception cref="FeatureFlagNotFoundException">No flag with the given name exists in the store.</exception>
+    public Task<FeatureFlagDescriptor> ToggleAsync(string name, string? modifiedBy = null, CancellationToken cancellationToken = default)
+    {
+        ValidateArguments(name, modifiedBy);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return ToggleCoreAsync(name, modifiedBy, cancellationToken);
+    }
+
+    private static void ValidateArguments(string name, string? modifiedBy)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        if (modifiedBy is { Length: > MaxModifiedByLength })
+        {
+            throw new ArgumentOutOfRangeException(nameof(modifiedBy), modifiedBy.Length, $"Must not exceed {MaxModifiedByLength} characters.");
+        }
+    }
+
+    private async Task<FeatureFlagDescriptor> SetCoreAsync(string name, bool enabled, string? modifiedBy, CancellationToken cancellationToken)
     {
         FeatureFlagNameValidator.EnsureValid(name);
-
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            throw new ArgumentException("Feature name must not be null or whitespace.", nameof(name));
-        }
 
         if (!_options.AllowToggle)
         {
@@ -77,14 +108,9 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace, or violates <see cref="FeatureFlagNameValidator"/> rules.</exception>
     /// <exception cref="FeatureFlagNotFoundException">No flag with the given name exists in the store.</exception>
-    public async Task<FeatureFlagDescriptor> ToggleAsync(string name, string? modifiedBy = null, CancellationToken cancellationToken = default)
+    private async Task<FeatureFlagDescriptor> ToggleCoreAsync(string name, string? modifiedBy, CancellationToken cancellationToken)
     {
         FeatureFlagNameValidator.EnsureValid(name);
-
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            throw new ArgumentException("Feature name must not be null or whitespace.", nameof(name));
-        }
 
         FeatureFlagDescriptor? current = await _store.GetAsync(name, cancellationToken);
         if (current is null)
@@ -92,6 +118,6 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
             throw new FeatureFlagNotFoundException(name);
         }
 
-        return await SetAsync(name, !current.Enabled, modifiedBy, cancellationToken);
+        return await SetCoreAsync(name, !current.Enabled, modifiedBy, cancellationToken);
     }
 }
