@@ -35,9 +35,39 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     }
 
     /// <inheritdoc />
-    public Task<FeatureFlagDescriptor> SetAsync(string name, bool enabled, string? modifiedBy = null, CancellationToken cancellationToken = default)
+    /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace.</exception>
+    /// <exception cref="InvalidOperationException">Toggling is disabled (read-only UI) or the flag is hidden.</exception>
+    /// <exception cref="KeyNotFoundException">No flag with the given name exists in the store.</exception>
+    public async Task<FeatureFlagDescriptor> SetAsync(string name, bool enabled, string? modifiedBy = null, CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("Feature name must not be null or whitespace.", nameof(name));
+        }
+
+        if (!_options.AllowToggle)
+        {
+            throw new InvalidOperationException("Feature flags cannot be changed: the UI is read-only (AllowToggle is false).");
+        }
+
+        if (_options.HiddenFeatures.Contains(name))
+        {
+            throw new InvalidOperationException($"Feature '{name}' is hidden and cannot be toggled through the UI.");
+        }
+
+        FeatureFlagDescriptor? existing = await _store.GetAsync(name, cancellationToken);
+        if (existing is null)
+        {
+            throw new KeyNotFoundException($"Feature flag '{name}' was not found.");
+        }
+
+        await _store.SetAsync(name, enabled, modifiedBy, cancellationToken);
+
+        DateTimeOffset timestamp = DateTimeOffset.UtcNow;
+        var change = new FeatureFlagChanged(name, enabled, modifiedBy, timestamp);
+        await _notifier.PublishAsync(change, cancellationToken);
+
+        return existing with { Enabled = enabled, LastModifiedUtc = timestamp, ModifiedBy = modifiedBy };
     }
 
     /// <inheritdoc />
