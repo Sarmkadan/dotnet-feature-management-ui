@@ -37,7 +37,7 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     /// <inheritdoc />
     /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace.</exception>
     /// <exception cref="InvalidOperationException">Toggling is disabled (read-only UI) or the flag is hidden.</exception>
-    /// <exception cref="KeyNotFoundException">No flag with the given name exists in the store.</exception>
+    /// <exception cref="FeatureFlagNotFoundException">No flag with the given name exists in the store.</exception>
     public async Task<FeatureFlagDescriptor> SetAsync(string name, bool enabled, string? modifiedBy = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -58,7 +58,7 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
         FeatureFlagDescriptor? existing = await _store.GetAsync(name, cancellationToken);
         if (existing is null)
         {
-            throw new KeyNotFoundException($"Feature flag '{name}' was not found.");
+            throw new FeatureFlagNotFoundException(name);
         }
 
         await _store.SetAsync(name, enabled, modifiedBy, cancellationToken);
@@ -72,7 +72,7 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
 
     /// <inheritdoc />
     /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace.</exception>
-    /// <exception cref="KeyNotFoundException">No flag with the given name exists in the store.</exception>
+    /// <exception cref="FeatureFlagNotFoundException">No flag with the given name exists in the store.</exception>
     public async Task<FeatureFlagDescriptor> ToggleAsync(string name, string? modifiedBy = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -83,7 +83,7 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
         FeatureFlagDescriptor? current = await _store.GetAsync(name, cancellationToken);
         if (current is null)
         {
-            throw new KeyNotFoundException($"Feature flag '{name}' was not found.");
+            throw new FeatureFlagNotFoundException(name);
         }
 
         return await SetAsync(name, !current.Enabled, modifiedBy, cancellationToken);
