@@ -35,11 +35,14 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     }
 
     /// <inheritdoc />
-    /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace, or violates <see cref="FeatureFlagNameValidator"/> rules.</exception>
     /// <exception cref="FeatureToggleNotAllowedException">Toggling is disabled (read-only UI) or the flag is hidden.</exception>
     /// <exception cref="FeatureFlagNotFoundException">No flag with the given name exists in the store.</exception>
     public async Task<FeatureFlagDescriptor> SetAsync(string name, bool enabled, string? modifiedBy = null, CancellationToken cancellationToken = default)
     {
+        FeatureFlagNameValidator.EnsureValid(name);
+
         if (string.IsNullOrWhiteSpace(name))
         {
             throw new ArgumentException("Feature name must not be null or whitespace.", nameof(name));
@@ -71,10 +74,13 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     }
 
     /// <inheritdoc />
-    /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace, or violates <see cref="FeatureFlagNameValidator"/> rules.</exception>
     /// <exception cref="FeatureFlagNotFoundException">No flag with the given name exists in the store.</exception>
     public async Task<FeatureFlagDescriptor> ToggleAsync(string name, string? modifiedBy = null, CancellationToken cancellationToken = default)
     {
+        FeatureFlagNameValidator.EnsureValid(name);
+
         if (string.IsNullOrWhiteSpace(name))
         {
             throw new ArgumentException("Feature name must not be null or whitespace.", nameof(name));
