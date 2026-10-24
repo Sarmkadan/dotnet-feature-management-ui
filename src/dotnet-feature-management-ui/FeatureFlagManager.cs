@@ -36,7 +36,7 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
 
     /// <inheritdoc />
     /// <exception cref="ArgumentException"><paramref name="name"/> is null or whitespace.</exception>
-    /// <exception cref="InvalidOperationException">Toggling is disabled (read-only UI) or the flag is hidden.</exception>
+    /// <exception cref="FeatureToggleNotAllowedException">Toggling is disabled (read-only UI) or the flag is hidden.</exception>
     /// <exception cref="FeatureFlagNotFoundException">No flag with the given name exists in the store.</exception>
     public async Task<FeatureFlagDescriptor> SetAsync(string name, bool enabled, string? modifiedBy = null, CancellationToken cancellationToken = default)
     {
@@ -47,12 +47,12 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
 
         if (!_options.AllowToggle)
         {
-            throw new InvalidOperationException("Feature flags cannot be changed: the UI is read-only (AllowToggle is false).");
+            throw new FeatureToggleNotAllowedException(name, FeatureToggleDenialReason.ReadOnly);
         }
 
         if (_options.HiddenFeatures.Contains(name))
         {
-            throw new InvalidOperationException($"Feature '{name}' is hidden and cannot be toggled through the UI.");
+            throw new FeatureToggleNotAllowedException(name, FeatureToggleDenialReason.Hidden);
         }
 
         FeatureFlagDescriptor? existing = await _store.GetAsync(name, cancellationToken);
