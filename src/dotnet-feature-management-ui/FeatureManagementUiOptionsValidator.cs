@@ -107,5 +107,25 @@ public sealed class FeatureManagementUiOptionsValidator : IValidateOptions<Featu
         {
             failures.Add("FeatureManagementUiOptions.RoutePrefix must not contain '?' or '#'.");
         }
+
+        if (routePrefix.Split('/').Skip(1).Any(segment => segment is "" or "." or ".."))
+        {
+            failures.Add("FeatureManagementUiOptions.RoutePrefix must not contain empty, '.' or '..' segments.");
+        }
+
+        if (routePrefix.Contains('\\'))
+        {
+            failures.Add("FeatureManagementUiOptions.RoutePrefix must not contain '\\'.");
+        }
+
+        if (routePrefix.Contains('%'))
+        {
+            failures.Add("FeatureManagementUiOptions.RoutePrefix must not contain '%'.");
+        }
+
+        if (routePrefix.Any(char.IsControl))
+        {
+            failures.Add("FeatureManagementUiOptions.RoutePrefix must not contain control characters.");
+        }
     }
 }

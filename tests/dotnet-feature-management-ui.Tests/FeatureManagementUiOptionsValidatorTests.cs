@@ -24,6 +24,13 @@ public class FeatureManagementUiOptionsValidatorTests
     [InlineData("/fl ags")]
     [InlineData("/flags?x")]
     [InlineData("/flags#x")]
+    [InlineData("//admin")]
+    [InlineData("/admin//flags")]
+    [InlineData("/admin/../x")]
+    [InlineData("/./flags")]
+    [InlineData("/a\\b")]
+    [InlineData("/%2e%2e/x")]
+    [InlineData("/a\u0001b")]
     public void RoutePrefix_Invalid_Fails(string routePrefix)
     {
         var options = new FeatureManagementUiOptions { RoutePrefix = routePrefix };
@@ -38,6 +45,18 @@ public class FeatureManagementUiOptionsValidatorTests
     public void RoutePrefix_NestedPath_IsValid()
     {
         var options = new FeatureManagementUiOptions { RoutePrefix = "/admin/feature-flags" };
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        Assert.True(result.Succeeded);
+    }
+
+    [Theory]
+    [InlineData("/admin/v1.2-flags")]
+    [InlineData("/feature_flags")]
+    public void RoutePrefix_ValidWithDotsInsideSegment_IsValid(string routePrefix)
+    {
+        var options = new FeatureManagementUiOptions { RoutePrefix = routePrefix };
 
         ValidateOptionsResult result = Validator.Validate(null, options);
 
