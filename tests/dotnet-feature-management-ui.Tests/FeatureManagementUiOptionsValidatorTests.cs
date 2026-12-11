@@ -86,6 +86,27 @@ public class FeatureManagementUiOptionsValidatorTests
     }
 
     [Fact]
+    public void Title_WithControlCharacter_Fails()
+    {
+        var options = new FeatureManagementUiOptions { Title = "Flags\r" };
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        Assert.True(result.Failed);
+        Assert.Contains(result.Failures!, failure => failure.Contains("Title", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Title_WithUnicodeLetters_IsValid()
+    {
+        var options = new FeatureManagementUiOptions { Title = "Funktionsschalter Übersicht" };
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        Assert.True(result.Succeeded);
+    }
+
+    [Fact]
     public void AuthorizationPolicy_Whitespace_Fails()
     {
         var options = new FeatureManagementUiOptions { AuthorizationPolicy = " " };
@@ -116,6 +137,43 @@ public class FeatureManagementUiOptionsValidatorTests
 
         Assert.True(result.Failed);
         Assert.Contains(result.Failures!, failure => failure.Contains("HiddenFeatures", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void HiddenFeature_Null_FailsWithNullMessage()
+    {
+        var options = new FeatureManagementUiOptions();
+        options.HiddenFeatures.Add(null!);
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        Assert.True(result.Failed);
+        Assert.Contains("FeatureManagementUiOptions.HiddenFeatures contains a null entry.", result.Failures!);
+    }
+
+    [Fact]
+    public void HiddenFeature_WithNewline_MessageIsSingleLine()
+    {
+        var options = new FeatureManagementUiOptions();
+        options.HiddenFeatures.Add("a\nb");
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        string failure = Assert.Single(result.Failures!);
+        Assert.Contains("\\u000A", failure, StringComparison.Ordinal);
+        Assert.DoesNotContain('\n', failure);
+    }
+
+    [Fact]
+    public void HiddenFeature_VeryLong_MessageIsTruncated()
+    {
+        var options = new FeatureManagementUiOptions();
+        options.HiddenFeatures.Add(new string('x', 500));
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        string failure = Assert.Single(result.Failures!);
+        Assert.True(failure.Length < 250);
     }
 
     [Fact]

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Microsoft.Extensions.Options;
 
 namespace FeatureManagement.Ui;
@@ -40,6 +42,10 @@ public sealed class FeatureManagementUiOptionsValidator : IValidateOptions<Featu
         {
             failures.Add($"FeatureManagementUiOptions.Title must not exceed {MaxTitleLength} characters.");
         }
+        else if (options.Title.Any(char.IsControl))
+        {
+            failures.Add("FeatureManagementUiOptions.Title must not contain control characters.");
+        }
 
         if (options.AuthorizationPolicy is not null && string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
         {
@@ -48,9 +54,13 @@ public sealed class FeatureManagementUiOptionsValidator : IValidateOptions<Featu
 
         foreach (string? feature in options.HiddenFeatures)
         {
-            if (!FeatureFlagNameValidator.IsValid(feature))
+            if (feature is null)
             {
-                failures.Add($"FeatureManagementUiOptions.HiddenFeatures contains an invalid feature name '{feature}'.");
+                failures.Add("FeatureManagementUiOptions.HiddenFeatures contains a null entry.");
+            }
+            else if (!FeatureFlagNameValidator.IsValid(feature))
+            {
+                failures.Add($"FeatureManagementUiOptions.HiddenFeatures contains an invalid feature name '{FormatForMessage(feature)}'.");
             }
         }
 
@@ -74,6 +84,34 @@ public sealed class FeatureManagementUiOptionsValidator : IValidateOptions<Featu
         {
             throw new OptionsValidationException(FeatureManagementUiOptions.SectionName, typeof(FeatureManagementUiOptions), result.Failures);
         }
+    }
+
+    private static string FormatForMessage(string value)
+    {
+        const int maxChars = 64;
+
+        var builder = new StringBuilder();
+        int count = Math.Min(value.Length, maxChars);
+
+        for (int i = 0; i < count; i++)
+        {
+            char c = value[i];
+            if (char.IsControl(c))
+            {
+                builder.Append("\\u").Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                builder.Append(c);
+            }
+        }
+
+        if (value.Length > maxChars)
+        {
+            builder.Append("...");
+        }
+
+        return builder.ToString();
     }
 
     private static void ValidateRoutePrefix(string? routePrefix, List<string> failures)
