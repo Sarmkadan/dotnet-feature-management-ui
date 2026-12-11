@@ -138,6 +138,56 @@ public class JsonFileFeatureFlagStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task SetAsync_CancelledDuringSave_LeavesNoTempFile()
+    {
+        var store = new JsonFileFeatureFlagStore(FilePath);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.SetAsync("Alpha", true, cancellationToken: cts.Token));
+
+        Assert.Empty(TempFiles());
+    }
+
+    [Fact]
+    public async Task SetAsync_TwoStoreInstancesSameFile_ParallelWrites_FileStaysValidJson()
+    {
+        var stores = new[] { new JsonFileFeatureFlagStore(FilePath), new JsonFileFeatureFlagStore(FilePath) };
+
+        Task[] writes = Enumerable.Range(0, 50)
+            .Select(index => Task.Run(() => SetWithRetryAsync(stores[index % 2], $"Flag{index}", index % 2 == 0)))
+            .ToArray();
+        await Task.WhenAll(writes);
+
+        string content = await File.ReadAllTextAsync(FilePath);
+        var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        List<FeatureFlagDescriptor>? flags = System.Text.Json.JsonSerializer.Deserialize<List<FeatureFlagDescriptor>>(content, options);
+        Assert.NotNull(flags);
+        Assert.Empty(TempFiles());
+    }
+
+    private IReadOnlyList<string> TempFiles() =>
+        Directory.Exists(_directory)
+            ? Directory.GetFiles(_directory, "*.tmp", SearchOption.AllDirectories)
+            : [];
+
+    private static async Task SetWithRetryAsync(JsonFileFeatureFlagStore store, string name, bool enabled)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await store.SetAsync(name, enabled, "tester");
+                return;
+            }
+            catch (IOException) when (attempt < 10)
+            {
+                await Task.Delay(10);
+            }
+        }
+    }
+
+    [Fact]
     public async Task GetAllAsync_MalformedJson_ThrowsStoreExceptionWithPath()
     {
         Directory.CreateDirectory(_directory);

@@ -175,12 +175,37 @@ public sealed class JsonFileFeatureFlagStore : IFeatureFlagStore
             Directory.CreateDirectory(directory);
         }
 
-        string tempPath = _filePath + ".tmp";
-        await using (FileStream stream = File.Create(tempPath))
-        {
-            await JsonSerializer.SerializeAsync(stream, flags, SerializerOptions, cancellationToken);
-        }
+        string tempPath = Path.Combine(
+            directory ?? string.Empty,
+            $".{Path.GetFileName(_filePath)}.{Guid.NewGuid():N}.tmp");
 
-        File.Move(tempPath, _filePath, overwrite: true);
+        try
+        {
+            await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
+            {
+                await JsonSerializer.SerializeAsync(stream, flags, SerializerOptions, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, _filePath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(tempPath);
+            }
+            catch (IOException)
+            {
+                // Best-effort cleanup; the original exception is more useful to the caller.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Best-effort cleanup; the original exception is more useful to the caller.
+            }
+
+            throw;
+        }
     }
 }
