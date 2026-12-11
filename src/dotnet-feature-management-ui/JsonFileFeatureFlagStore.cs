@@ -123,10 +123,48 @@ public sealed class JsonFileFeatureFlagStore : IFeatureFlagStore
         }
 
         await using FileStream stream = File.OpenRead(_filePath);
-        List<FeatureFlagDescriptor>? flags =
-            await JsonSerializer.DeserializeAsync<List<FeatureFlagDescriptor>>(stream, SerializerOptions, cancellationToken);
+        if (stream.Length == 0)
+        {
+            return new List<FeatureFlagDescriptor>();
+        }
 
-        return flags ?? new List<FeatureFlagDescriptor>();
+        List<FeatureFlagDescriptor>? flags;
+        try
+        {
+            flags = await JsonSerializer.DeserializeAsync<List<FeatureFlagDescriptor>>(stream, SerializerOptions, cancellationToken);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        {
+            throw new FeatureFlagStoreException(
+                _filePath,
+                $"Failed to read feature flags from '{_filePath}': {ex.Message}",
+                ex);
+        }
+
+        if (flags is null)
+        {
+            return new List<FeatureFlagDescriptor>();
+        }
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (FeatureFlagDescriptor? descriptor in flags)
+        {
+            if (descriptor is null)
+            {
+                throw new FeatureFlagStoreException(
+                    _filePath,
+                    $"Feature flag file '{_filePath}' contains a null entry.");
+            }
+
+            if (!names.Add(descriptor.Name))
+            {
+                throw new FeatureFlagStoreException(
+                    _filePath,
+                    $"Feature flag file '{_filePath}' contains a duplicate feature name '{descriptor.Name}' (names are compared ignoring case).");
+            }
+        }
+
+        return flags;
     }
 
     private async Task SaveAsync(List<FeatureFlagDescriptor> flags, CancellationToken cancellationToken)

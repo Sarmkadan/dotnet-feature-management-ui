@@ -136,4 +136,71 @@ public class JsonFileFeatureFlagStoreTests : IDisposable
 
         Assert.Empty(Directory.GetFiles(_directory, "*.tmp", SearchOption.AllDirectories));
     }
+
+    [Fact]
+    public async Task GetAllAsync_MalformedJson_ThrowsStoreExceptionWithPath()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(FilePath, "[{");
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        FeatureFlagStoreException exception =
+            await Assert.ThrowsAsync<FeatureFlagStoreException>(() => store.GetAllAsync());
+
+        Assert.Equal(Path.GetFullPath(FilePath), exception.FilePath);
+        Assert.Contains(Path.GetFullPath(FilePath), exception.Message);
+        Assert.IsType<System.Text.Json.JsonException>(exception.InnerException);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_NullElement_Throws()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(FilePath, "[null]");
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        FeatureFlagStoreException exception =
+            await Assert.ThrowsAsync<FeatureFlagStoreException>(() => store.GetAllAsync());
+
+        Assert.Contains("null entry", exception.Message);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_DuplicateNamesDifferentCase_Throws()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            FilePath,
+            """[{"name":"A","enabled":true},{"name":"a","enabled":false}]""");
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        FeatureFlagStoreException exception =
+            await Assert.ThrowsAsync<FeatureFlagStoreException>(() => store.GetAllAsync());
+
+        Assert.Contains("'a'", exception.Message);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_EmptyFile_ReturnsEmpty()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllBytesAsync(FilePath, []);
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        IReadOnlyList<FeatureFlagDescriptor> result = await store.GetAllAsync();
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_LiteralNull_ReturnsEmpty()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(FilePath, "null");
+        var store = new JsonFileFeatureFlagStore(FilePath);
+
+        IReadOnlyList<FeatureFlagDescriptor> result = await store.GetAllAsync();
+
+        Assert.Empty(result);
+    }
 }
