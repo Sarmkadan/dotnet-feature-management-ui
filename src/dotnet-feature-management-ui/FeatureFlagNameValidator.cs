@@ -70,8 +70,9 @@ public static class FeatureFlagNameValidator
             return $"Feature flag name must not exceed {MaxLength} characters.";
         }
 
-        foreach (char c in name)
+        for (int i = 0; i < name.Length; i++)
         {
+            char c = name[i];
             if (char.IsWhiteSpace(c))
             {
                 return "Feature flag name must not contain whitespace characters.";
@@ -79,7 +80,15 @@ public static class FeatureFlagNameValidator
 
             if (!char.IsLetterOrDigit(c) && c is not ('_' or '-' or '.' or ':'))
             {
-                return $"Feature flag name contains invalid character '{c}'. Allowed characters are letters, digits, '_', '-', '.' and ':'.";
+                // Control, surrogate and format characters are shown as code points only, so that
+                // raw escape sequences or lone surrogates never reach logs or JSON sinks.
+                bool printable = !char.IsControl(c)
+                    && !char.IsSurrogate(c)
+                    && char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format;
+                string described = printable
+                    ? $"'{c}' (U+{(int)c:X4})"
+                    : $"U+{(int)c:X4}";
+                return $"Feature flag name contains invalid character {described} at position {i}. Allowed characters are letters, digits, '_', '-', '.' and ':'.";
             }
         }
 
