@@ -8,6 +8,13 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
 {
     private const int MaxModifiedByLength = 256;
 
+    // Process-local striped gates. ToggleAsync reads the current state and then writes its inverse; holding
+    // the flag's stripe across both steps stops concurrent toggles of the same flag from reading the same
+    // state. Flags that hash to the same stripe wait on each other, but no call holds more than one stripe,
+    // so this cannot deadlock. The guarantee does NOT extend across processes: multi-instance hosts need a
+    // store whose write is atomic (e.g. a conditional update), not this lock.
+    private static readonly SemaphoreSlim[] ToggleGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
     private readonly IFeatureFlagStore _store;
     private readonly IFeatureFlagChangeNotifier _notifier;
     private readonly FeatureManagementUiOptions _options;
@@ -120,12 +127,21 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     {
         FeatureFlagNameValidator.EnsureValid(name);
 
-        FeatureFlagDescriptor? current = await _store.GetAsync(name, cancellationToken);
-        if (current is null)
+        SemaphoreSlim gate = ToggleGates[StringComparer.OrdinalIgnoreCase.GetHashCode(name) & 63];
+        await gate.WaitAsync(cancellationToken);
+        try
         {
-            throw new FeatureFlagNotFoundException(name);
-        }
+            FeatureFlagDescriptor? current = await _store.GetAsync(name, cancellationToken);
+            if (current is null)
+            {
+                throw new FeatureFlagNotFoundException(name);
+            }
 
-        return await SetCoreAsync(name, !current.Enabled, modifiedBy, cancellationToken);
+            return await SetCoreAsync(name, !current.Enabled, modifiedBy, cancellationToken);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 }
