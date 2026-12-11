@@ -97,6 +97,57 @@ public class CachingFeatureFlagStoreTests
         Assert.Equal(2, inner.GetAllCalls);
     }
 
+    [Fact]
+    public async Task GetAllAsync_InvalidatedDuringLoad_DoesNotCacheStaleSnapshot()
+    {
+        var release = new TaskCompletionSource();
+        var entered = new TaskCompletionSource();
+        var inner = new GatedStore(new InMemoryFeatureFlagStore(
+        [
+            new FeatureFlagDescriptor("A", false),
+        ]), entered, release.Task);
+        var clock = new ManualTimeProvider { Now = DateTimeOffset.UtcNow };
+        var store = new CachingFeatureFlagStore(inner, Ttl, clock);
+
+        Task<IReadOnlyList<FeatureFlagDescriptor>> firstLoad = store.GetAllAsync();
+        await entered.Task;
+
+        await store.SetAsync("A", true, "tester");
+        release.SetResult();
+        await firstLoad;
+
+        IReadOnlyList<FeatureFlagDescriptor> result = await store.GetAllAsync();
+
+        Assert.Equal(2, inner.GetAllCalls);
+        Assert.Contains(result, flag => flag.Name == "A" && flag.Enabled);
+    }
+
+    [Fact]
+    public async Task Invalidate_ConcurrentWithReads_NeverThrows()
+    {
+        var inner = new InMemoryFeatureFlagStore(
+        [
+            new FeatureFlagDescriptor("Alpha", true),
+        ]);
+        var clock = new ManualTimeProvider { Now = DateTimeOffset.UtcNow };
+        var store = new CachingFeatureFlagStore(inner, Ttl, clock);
+
+        Task[] tasks = Enumerable.Range(0, 1000)
+            .Select(i => Task.Run(async () =>
+            {
+                if (i % 2 == 0)
+                {
+                    store.Invalidate();
+                }
+
+                IReadOnlyList<FeatureFlagDescriptor> flags = await store.GetAllAsync();
+                Assert.NotNull(flags);
+            }))
+            .ToArray();
+
+        await Task.WhenAll(tasks);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
@@ -112,6 +163,44 @@ public class CachingFeatureFlagStoreTests
     public void Constructor_NullInner_ThrowsArgumentNull()
     {
         Assert.Throws<ArgumentNullException>(() => new CachingFeatureFlagStore(null!, Ttl));
+    }
+
+    /// <summary>
+    /// Store wrapper whose first <see cref="GetAllAsync"/> reads the inner snapshot, signals <c>entered</c>, and then
+    /// waits on <c>release</c> before returning that (now possibly stale) snapshot. Later calls are not gated.
+    /// </summary>
+    private sealed class GatedStore(
+        IFeatureFlagStore inner,
+        TaskCompletionSource entered,
+        Task release) : IFeatureFlagStore
+    {
+        public int GetAllCalls { get; private set; }
+
+        public async Task<IReadOnlyList<FeatureFlagDescriptor>> GetAllAsync(CancellationToken cancellationToken = default)
+        {
+            GetAllCalls++;
+            bool gated = GetAllCalls == 1;
+
+            IReadOnlyList<FeatureFlagDescriptor> snapshot = await inner.GetAllAsync(cancellationToken);
+
+            if (gated)
+            {
+                entered.SetResult();
+                await release;
+            }
+
+            return snapshot;
+        }
+
+        public Task<FeatureFlagDescriptor?> GetAsync(string name, CancellationToken cancellationToken = default)
+        {
+            return inner.GetAsync(name, cancellationToken);
+        }
+
+        public Task SetAsync(string name, bool enabled, string? modifiedBy = null, CancellationToken cancellationToken = default)
+        {
+            return inner.SetAsync(name, enabled, modifiedBy, cancellationToken);
+        }
     }
 
     /// <summary>

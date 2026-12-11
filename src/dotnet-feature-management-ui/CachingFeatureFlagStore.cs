@@ -15,7 +15,9 @@ public sealed class CachingFeatureFlagStore : IFeatureFlagStore
     private readonly TimeSpan _ttl;
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly object _publishLock = new();
 
+    private long _version;
     private IReadOnlyList<FeatureFlagDescriptor>? _cached;
     private DateTimeOffset _cachedAt;
 
@@ -47,15 +49,23 @@ public sealed class CachingFeatureFlagStore : IFeatureFlagStore
 
         try
         {
-            if (_cached is not null && IsFresh())
+            IReadOnlyList<FeatureFlagDescriptor>? cached = Volatile.Read(ref _cached);
+            if (cached is not null && IsFresh())
             {
-                return _cached;
+                return cached;
             }
 
+            long version = Volatile.Read(ref _version);
             IReadOnlyList<FeatureFlagDescriptor> snapshot = await _inner.GetAllAsync(cancellationToken).ConfigureAwait(false);
 
-            _cached = snapshot;
-            _cachedAt = _timeProvider.GetUtcNow();
+            lock (_publishLock)
+            {
+                if (Volatile.Read(ref _version) == version)
+                {
+                    _cachedAt = _timeProvider.GetUtcNow();
+                    Volatile.Write(ref _cached, snapshot);
+                }
+            }
 
             return snapshot;
         }
@@ -101,9 +111,17 @@ public sealed class CachingFeatureFlagStore : IFeatureFlagStore
     /// <summary>
     /// Discards the cached snapshot so the next <see cref="GetAllAsync"/> call reloads from the inner store.
     /// </summary>
+    /// <remarks>
+    /// A <see cref="GetAllAsync"/> load that is still in progress when this method is called returns its result to the
+    /// caller but does not repopulate the cache, so the stale snapshot is never cached as fresh.
+    /// </remarks>
     public void Invalidate()
     {
-        _cached = null;
+        lock (_publishLock)
+        {
+            Interlocked.Increment(ref _version);
+            Volatile.Write(ref _cached, null);
+        }
     }
 
     private bool IsFresh()
