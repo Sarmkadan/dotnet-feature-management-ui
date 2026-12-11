@@ -7,8 +7,9 @@ namespace FeatureManagement.Ui;
 /// <remarks>
 /// Inner notifiers are published to sequentially, in the order they were supplied. Only after every
 /// inner notifier has completed is <see cref="Changed"/> raised on this instance, so subscribers to the
-/// composite observe each change exactly once. If an inner notifier throws, the exception propagates
-/// immediately: the remaining inner notifiers are not called and <see cref="Changed"/> is not raised.
+/// composite observe each change exactly once. If an inner notifier or subscriber throws, the remaining
+/// inner notifiers and subscribers are still invoked; once all have run, the captured exceptions are
+/// rethrown together as an <see cref="AggregateException"/>.
 /// </remarks>
 public sealed class CompositeFeatureFlagChangeNotifier : IFeatureFlagChangeNotifier
 {
@@ -44,25 +45,67 @@ public sealed class CompositeFeatureFlagChangeNotifier : IFeatureFlagChangeNotif
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="change"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled while publishing to an inner notifier.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before all inner notifiers and subscribers were invoked.</exception>
+    /// <exception cref="AggregateException">One or more inner notifiers or subscribers threw; contains every exception raised, with nested aggregates flattened.</exception>
     public async Task PublishAsync(FeatureFlagChanged change, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(change);
 
+        List<Exception>? exceptions = null;
+
         foreach (IFeatureFlagChangeNotifier notifier in _notifiers)
         {
-            await notifier.PublishAsync(change, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            try
+            {
+                await notifier.PublishAsync(change, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                AddException(ref exceptions, ex);
+            }
         }
 
         Func<FeatureFlagChanged, Task>? handlers = Changed;
-        if (handlers is null)
+        if (handlers is not null)
         {
-            return;
+            foreach (Delegate handler in handlers.GetInvocationList())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                try
+                {
+                    await ((Func<FeatureFlagChanged, Task>)handler)(change).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    AddException(ref exceptions, ex);
+                }
+            }
         }
 
-        foreach (Delegate handler in handlers.GetInvocationList())
+        if (exceptions is not null)
         {
-            await ((Func<FeatureFlagChanged, Task>)handler)(change);
+            throw new AggregateException(exceptions);
+        }
+    }
+
+    private static void AddException(ref List<Exception>? exceptions, Exception exception)
+    {
+        exceptions ??= [];
+
+        if (exception is AggregateException aggregate)
+        {
+            exceptions.AddRange(aggregate.Flatten().InnerExceptions);
+        }
+        else
+        {
+            exceptions.Add(exception);
         }
     }
 }
