@@ -15,8 +15,8 @@ public sealed class InProcessFeatureFlagChangeNotifier : IFeatureFlagChangeNotif
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="change"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before all subscribers were invoked.</exception>
-    /// <exception cref="AggregateException">One or more subscribers threw; contains every exception raised.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the first subscriber was invoked. Once publishing has started, every subscriber runs regardless of cancellation.</exception>
+    /// <exception cref="AggregateException">One or more subscribers threw, including with <see cref="OperationCanceledException"/>; contains every exception raised.</exception>
     public async Task PublishAsync(FeatureFlagChanged change, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(change);
@@ -27,15 +27,15 @@ public sealed class InProcessFeatureFlagChangeNotifier : IFeatureFlagChangeNotif
             return;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         List<Exception>? exceptions = null;
 
         foreach (Delegate handler in handlers.GetInvocationList())
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
             try
             {
-                await ((Func<FeatureFlagChanged, Task>)handler)(change);
+                await ((Func<FeatureFlagChanged, Task>)handler)(change).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
