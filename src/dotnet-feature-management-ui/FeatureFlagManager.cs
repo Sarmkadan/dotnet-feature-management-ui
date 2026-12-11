@@ -11,6 +11,7 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     private readonly IFeatureFlagStore _store;
     private readonly IFeatureFlagChangeNotifier _notifier;
     private readonly FeatureManagementUiOptions _options;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>
     /// Creates a new <see cref="FeatureFlagManager"/>.
@@ -18,11 +19,13 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
     /// <param name="store">The backing flag store.</param>
     /// <param name="notifier">The change notifier used to broadcast updates.</param>
     /// <param name="options">UI behaviour options.</param>
-    public FeatureFlagManager(IFeatureFlagStore store, IFeatureFlagChangeNotifier notifier, FeatureManagementUiOptions options)
+    /// <param name="timeProvider">The clock used to timestamp changes when the store does not report <see cref="FeatureFlagDescriptor.LastModifiedUtc"/>. Defaults to <see cref="TimeProvider.System"/>.</param>
+    public FeatureFlagManager(IFeatureFlagStore store, IFeatureFlagChangeNotifier notifier, FeatureManagementUiOptions options, TimeProvider? timeProvider = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -97,11 +100,16 @@ public sealed class FeatureFlagManager : IFeatureFlagManager
 
         await _store.SetAsync(name, enabled, modifiedBy, cancellationToken);
 
-        DateTimeOffset timestamp = DateTimeOffset.UtcNow;
+        FeatureFlagDescriptor? persisted = await _store.GetAsync(name, cancellationToken);
+        DateTimeOffset timestamp = persisted?.LastModifiedUtc ?? _timeProvider.GetUtcNow();
+        FeatureFlagDescriptor result = persisted?.LastModifiedUtc is not null
+            ? persisted
+            : existing with { Enabled = enabled, LastModifiedUtc = timestamp, ModifiedBy = modifiedBy };
+
         var change = new FeatureFlagChanged(name, enabled, modifiedBy, timestamp);
         await _notifier.PublishAsync(change, cancellationToken);
 
-        return existing with { Enabled = enabled, LastModifiedUtc = timestamp, ModifiedBy = modifiedBy };
+        return result;
     }
 
     /// <inheritdoc />
